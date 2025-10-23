@@ -71,7 +71,7 @@ export class StockAnalysisService {
           const timeoutController = new AbortController();
           const timeoutId = setTimeout(() => {
             timeoutController.abort();
-          }, 65000); // 65秒超时，略大于后端的60秒
+          }, 600000); // 10分钟超时（600秒）
           
           // 使用Promise.race来处理超时
           const fetchPromise = fetch(`${this.baseUrl}/api/stock-analysis`, {

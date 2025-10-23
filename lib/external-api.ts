@@ -84,7 +84,7 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
         'Authorization': `Bearer ${API_TOKEN}`
       },
       body: JSON.stringify(requestData),
-      // 增加超时时间到60秒
+      // 增加超时时间到10分钟
       signal: AbortSignal.timeout(600000)
     });
 
