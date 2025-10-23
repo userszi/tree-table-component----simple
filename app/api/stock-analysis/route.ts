@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { fetchStockAnalysis } from '@/lib/external-api'
+import { StockAnalysisService } from '@/lib/api'
 
 // 导入进度日志管理器
 import { progressLogManager } from '@/lib/progress-log-manager-class';
@@ -18,16 +18,34 @@ async function callExternalWorkflow(stock: string, market: string) {
       processLog.id
     );
     
-    const response = await fetchStockAnalysis(stock, market);
+    console.log('=== API路由：开始调用外部工作流 ===');
+    console.log('请求参数:', { stock, market });
+    
+    const response = await StockAnalysisService.callExternalWorkflow(stock, market);
+    
+    console.log('外部工作流调用结果:', {
+      success: response.success,
+      hasData: !!response.data,
+      hasError: !!response.error,
+      dataPreview: response.data ? '有数据' : '无数据'
+    });
+    
+    // 检查API调用是否成功
+    if (!response.success) {
+      console.error('❌ 外部API调用失败:', response.error);
+      throw new Error(response.error || '外部API调用失败');
+    }
+    
+    console.log('✅ 外部API调用成功');
     
     // 创建API请求结束日志
     progressLogManager.endApiRequest(
       apiRequestLog.id, 
       "外部API调用成功，获取到响应数据", 
       { 
-        status: response.status,
+        success: response.success,
         hasData: !!response.data,
-        dataLength: response.data?.response?.text?.length || 0
+        dataLength: response.data?.data?.response?.text?.length || 0
       }
     );
     
@@ -36,17 +54,27 @@ async function callExternalWorkflow(stock: string, market: string) {
       "数据处理",
       "解析和验证API响应数据",
       { 
-        responsePreview: response.data?.response?.text?.substring(0, 100) + "..." 
+        responsePreview: response.data?.data?.response?.text?.substring(0, 100) + "..." 
       },
       null,
       processLog.id
     );
     
     // 解析返回的JSON字符串
-    const treeDataText = response.data.response.text;
+    const treeDataText = response.data.data.response.text;
+    
+    console.log('=== 数据处理阶段 ===');
+    console.log('原始响应数据:', {
+      hasData: !!response.data,
+      hasResponse: !!(response.data && response.data.data),
+      hasText: !!(response.data && response.data.data && response.data.data.response),
+      textLength: treeDataText?.length || 0,
+      textPreview: treeDataText?.substring(0, 200) + '...'
+    });
     
     // 检查响应是否包含有效数据
     if (!treeDataText || treeDataText.includes("财报经营综述文本未提供") || treeDataText.trim() === "") {
+      console.log('⚠️  检测到空数据或错误信息，将使用默认分析结构');
       // 创建数据验证日志
       progressLogManager.logDataProcessing(
         "数据验证",
@@ -151,7 +179,18 @@ async function callExternalWorkflow(stock: string, market: string) {
     // 尝试解析JSON，如果失败则使用默认结构
     let treeData;
     try {
+      console.log('=== 开始解析JSON数据 ===');
+      console.log('JSON文本长度:', treeDataText.length);
+      console.log('JSON文本预览:', treeDataText.substring(0, 300) + '...');
+      
       treeData = JSON.parse(treeDataText);
+      console.log('✅ JSON解析成功！');
+      console.log('解析后的树形数据结构:', {
+        hasRootName: !!treeData.name,
+        hasChildren: !!treeData.children,
+        childCount: treeData.children?.length || 0,
+        rootName: treeData.name
+      });
       
       // 创建JSON解析日志
       progressLogManager.logDataProcessing(
@@ -169,7 +208,8 @@ async function callExternalWorkflow(stock: string, market: string) {
         processLog.id
       );
     } catch (parseError) {
-      console.error('JSON解析失败，使用默认结构:', parseError);
+      console.error('❌ JSON解析失败，使用默认结构:', parseError);
+      console.error('解析失败的JSON文本:', treeDataText.substring(0, 500) + '...');
       
       // 创建JSON解析错误日志
       progressLogManager.logError(

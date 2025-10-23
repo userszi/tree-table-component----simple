@@ -1,4 +1,4 @@
-// 外部API服务
+// 外部API服务 - 仅在服务端使用
 const API_URL = 'https://b2b-aicubes.myhexin.com/agent-studio/flow/run_by_flux';
 const API_TOKEN = 'eyJhbGciOiJIUzUxMiJ9.eyJ1c2VyIjoie1wiaWRcIjoxNDUyLFwidXNlcm5hbWVcIjpcInpoYW5ncWlydWlcIn0iLCJqdGkiOiIxIn0.HDbL4YUZeaTfWHPpDeZ4vEEvhi-AAi4wi862vB5DhWgdPw1vZGv0zE8IOv3V3gp-sV4A2TSetXScOqv-F1pt8A';
 
@@ -38,11 +38,16 @@ export interface ExternalApiResponse {
 
 /**
  * 调用外部API获取股票分析数据
+ * 注意：此函数只能在服务端环境中使用，不能在前端直接调用
  * @param stock 股票代码
  * @param market 市场代码
  * @returns API响应数据
  */
 export async function fetchStockAnalysis(stock: string, market: string): Promise<ExternalApiResponse> {
+  // 检查是否在服务端环境
+  if (typeof window !== 'undefined') {
+    throw new Error('fetchStockAnalysis 只能在服务端环境中调用，请通过 /api/stock-analysis 接口调用');
+  }
   // 添加开始日志
   const initLog = progressLogManager.addLog("外部API", "初始化外部API调用", "processing");
   
@@ -71,6 +76,7 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
   try {
     const startTime = Date.now();
     
+    
     const response = await fetch(API_URL, {
       method: 'POST',
       headers: {
@@ -79,7 +85,7 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
       },
       body: JSON.stringify(requestData),
       // 增加超时时间到60秒
-      signal: AbortSignal.timeout(60000)
+      signal: AbortSignal.timeout(600000)
     });
 
     progressLogManager.updateLog(requestLog.id, "processing", `请求已发送，等待响应 (${Date.now() - startTime}ms)`);
@@ -92,21 +98,101 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
     // 添加响应处理日志
     const responseLog = progressLogManager.addLog("外部API", "正在处理流式响应", "processing");
     
-    // 处理流式响应
-    const responseText = await response.text();
-    console.log('原始响应:', responseText.substring(0, 200)); // 记录前200个字符以便调试
     
-    progressLogManager.updateLog(responseLog.id, "processing", `已接收响应数据，大小: ${responseText.length} 字符`);
+    let responseText = '';
+    let chunkCount = 0;
+    let foundFinalResult = false;
+    let finalResult = null;
+    let lastResultJson = null; // 存储最后一个type=result的JSON
     
-    // 如果响应以"data:"开头，说明是流式响应，需要提取JSON部分
+    // 检查是否有响应体
+    if (!response.body) {
+      progressLogManager.updateLog(responseLog.id, "error", "响应体为空");
+      throw new Error('响应体为空');
+    }
+    
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    
+    progressLogManager.updateLog(responseLog.id, "processing", "开始读取流式数据");
+    
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        
+        if (done) {
+          progressLogManager.updateLog(responseLog.id, "processing", `流式数据读取完成，共接收${chunkCount}个数据块`);
+          break;
+        }
+        
+        chunkCount++;
+        const chunk = decoder.decode(value, { stream: true });
+        responseText += chunk;
+        
+        // 实时处理每个数据块
+        const lines = chunk.split('\n');
+        for (const line of lines) {
+          if (line.startsWith('data:') && line.trim().length > 5) {
+            try {
+              const jsonStr = line.replace(/^data:\s*/, '');
+              const parsed = JSON.parse(jsonStr);
+              
+              // 只保存type=result的JSON作为最后一个
+              if (parsed.type === 'result') {
+                lastResultJson = parsed;
+              }
+              
+              // 检查是否是最终结果
+              if (parsed.data && parsed.data.response && parsed.data.response.text) {
+                finalResult = parsed;
+                foundFinalResult = true;
+                progressLogManager.updateLog(responseLog.id, "processing", `找到最终结果数据，文本长度: ${parsed.data.response.text.length}`);
+              }
+              
+            } catch (e) {
+              // 静默处理解析错误
+            }
+          }
+        }
+        
+        // 如果已经找到最终结果，可以选择继续等待或提前结束
+        if (foundFinalResult && chunkCount > 10) {
+          break;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    
+    // 打印最后一个type=result的JSON
+    if (lastResultJson) {
+      console.log('=== 最后一个type=result的JSON ===');
+      console.log(JSON.stringify(lastResultJson, null, 2));
+      console.log('========================');
+    } else {
+      console.log('未找到type=result的JSON数据');
+    }
+    
+    progressLogManager.updateLog(responseLog.id, "processing", `已接收响应数据，大小: ${responseText.length} 字符，数据块数: ${chunkCount}`);
+    
+    // 使用流式处理的结果
     let jsonText = '';
-    if (responseText.startsWith('data:')) {
-      // 添加流式数据处理日志
-      const streamLog = progressLogManager.addLog("流式数据处理", "解析流式响应数据", "processing");
+    
+    // 优先使用流式处理中保存的最后一个type=result的JSON
+    if (lastResultJson) {
+      jsonText = JSON.stringify(lastResultJson);
+      progressLogManager.updateLog(responseLog.id, "processing", "使用流式处理中保存的最后一个type=result的JSON");
+    } else if (foundFinalResult && finalResult) {
+      // 回退到流式处理中找到的最终结果
+      jsonText = JSON.stringify(finalResult);
+      progressLogManager.updateLog(responseLog.id, "processing", "使用流式处理中找到的最终结果");
+    } else {
+      // 回退到传统的文本解析方式
+      
+      const streamLog = progressLogManager.addLog("流式数据处理", "回退解析流式响应数据", "processing");
       
       // 提取JSON部分，去除"data:"前缀
       const lines = responseText.split('\n');
-      console.log('分割后的行数:', lines.length);
       
       progressLogManager.updateLog(streamLog.id, "processing", `已分割数据行: ${lines.length} 行`);
       
@@ -116,45 +202,41 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
         !line.includes('[DONE]') &&
         line.trim().length > 5 // 确保行有足够的内容
       );
-      console.log('过滤后的数据行数:', jsonLines.length);
       
       progressLogManager.updateLog(streamLog.id, "processing", `过滤后有效数据行: ${jsonLines.length} 行`);
       
       if (jsonLines.length > 0) {
         // 尝试从每个数据行中提取JSON
-        let lastValidJson = '';
+        let lastValidJsonFromText = '';
         let foundResponseData = false;
         
         for (let i = 0; i < jsonLines.length; i++) {
           const line = jsonLines[i];
-          console.log(`处理第${i+1}行:`, line.substring(0, 100));
+          
           try {
             // 去除"data:"前缀，可能有空格也可能没有
             const jsonStr = line.replace(/^data:\s*/, '');
+            
             // 尝试解析JSON，如果成功则保存这个数据
             const parsedData = JSON.parse(jsonStr);
-            console.log(`第${i+1}行解析成功`);
             
             // 检查是否是我们需要的结果数据（包含response字段）
             if (parsedData.data && parsedData.data.response) {
-              console.log(`找到包含response的数据`);
-              lastValidJson = jsonStr;
+              lastValidJsonFromText = jsonStr;
               foundResponseData = true;
               progressLogManager.updateLog(streamLog.id, "processing", `已找到包含response的数据 (第${i+1}行)`);
+              break; // 找到就停止
             }
           } catch (e) {
             // 如果解析失败，继续尝试下一个
-            console.log(`第${i+1}行解析JSON失败:`, e.message);
           }
         }
         
-        if (lastValidJson) {
-          jsonText = lastValidJson;
-          console.log('使用包含response的数据');
+        if (lastValidJsonFromText) {
+          jsonText = lastValidJsonFromText;
           progressLogManager.updateLog(streamLog.id, "completed", `成功提取JSON数据，包含response字段: ${foundResponseData}`);
         } else {
           // 如果没有找到包含response的数据，使用最后一个可解析的数据
-          console.log('未找到包含response的数据，尝试使用最后一个可解析的数据');
           progressLogManager.updateLog(streamLog.id, "processing", "未找到包含response的数据，尝试使用最后一个可解析的数据");
           
           for (let i = jsonLines.length - 1; i >= 0; i--) {
@@ -162,24 +244,17 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
               const jsonStr = jsonLines[i].replace(/^data:\s*/, '');
               JSON.parse(jsonStr); // 验证是否可以解析
               jsonText = jsonStr;
-              console.log(`使用第${i+1}行数据`);
               progressLogManager.updateLog(streamLog.id, "completed", `使用第${i+1}行数据作为最终结果`);
               break;
             } catch (e) {
-              console.log(`第${i+1}行数据无法解析`);
+              // 静默处理解析错误
             }
           }
         }
       }
-    } else {
-      // 非流式响应，直接使用原始文本
-      jsonText = responseText;
-      console.log('使用非流式响应');
-      progressLogManager.updateLog(responseLog.id, "processing", "检测到非流式响应，直接使用原始文本");
     }
     
     if (!jsonText) {
-      console.error('无法从响应中提取有效的JSON数据');
       progressLogManager.updateLog(responseLog.id, "error", "无法从响应中提取有效的JSON数据");
       throw new Error('无法从响应中提取有效的JSON数据');
     }
@@ -187,16 +262,18 @@ export async function fetchStockAnalysis(stock: string, market: string): Promise
     // 添加JSON解析日志
     const parseLog = progressLogManager.addLog("数据解析", "解析JSON响应数据", "processing");
     
-    console.log('处理后的JSON文本:', jsonText.substring(0, 200)); // 记录前200个字符以便调试
-    const data: ExternalApiResponse = JSON.parse(jsonText);
-    
-    progressLogManager.updateLog(parseLog.id, "completed", `JSON解析成功，耗时: ${Date.now() - startTime}ms`);
-    progressLogManager.updateLog(initLog.id, "completed", `外部API调用完成，总耗时: ${Date.now() - startTime}ms`);
-    
-    return data;
+    try {
+      const data: ExternalApiResponse = JSON.parse(jsonText);
+      
+      progressLogManager.updateLog(parseLog.id, "completed", `JSON解析成功，耗时: ${Date.now() - startTime}ms`);
+      progressLogManager.updateLog(initLog.id, "completed", `外部API调用完成，总耗时: ${Date.now() - startTime}ms`);
+      
+      return data;
+    } catch (parseError) {
+      progressLogManager.updateLog(parseLog.id, "error", `JSON解析失败: ${parseError instanceof Error ? parseError.message : '未知错误'}`);
+      throw new Error(`JSON解析失败: ${parseError instanceof Error ? parseError.message : '未知错误'}`);
+    }
   } catch (error) {
-    console.error('调用外部API时出错:', error);
-    
     // 检查是否是超时错误
     if (error instanceof Error && error.name === 'TimeoutError') {
       progressLogManager.updateLog(initLog.id, "error", `外部API调用超时: 请求超过60秒未响应`);

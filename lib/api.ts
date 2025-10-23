@@ -85,12 +85,12 @@ export class StockAnalysisService {
           
           const response = await Promise.race([
             fetchPromise,
-            new Promise((_, reject) => {
+            new Promise<never>((_, reject) => {
               timeoutController.signal.addEventListener('abort', () => {
                 reject(new Error('请求超时'));
               });
             })
-          ]);
+          ]) as Response;
           
           // 清除超时定时器
           clearTimeout(timeoutId);
@@ -173,36 +173,27 @@ export class StockAnalysisService {
    * @returns 工作流执行结果
    */
   static async callExternalWorkflow(stock: string, market: string): Promise<any> {
-    // 这里应该包含实际调用外部API的逻辑
-    // 例如调用Coze平台的工作流API
-    
-    // 示例代码（需要在服务端环境中使用）：
-    /*
-    const response = await fetch('https://api.coze.com/v1/workflow/run', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${process.env.COZE_API_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        workflow_id: process.env.COZE_WORKFLOW_ID,
-        parameters: { stock, market }
-      })
-    });
-    
-    if (!response.ok) {
-      throw new Error('外部API调用失败');
+    // 检查是否在服务端环境
+    if (typeof window !== 'undefined') {
+      throw new Error('callExternalWorkflow 只能在服务端环境中调用');
     }
     
-    return await response.json();
-    */
+    // 在服务端环境中，直接调用外部API
+    // 这里可以导入并使用 external-api.ts 中的 fetchStockAnalysis 函数
+    const { fetchStockAnalysis } = await import('@/lib/external-api');
     
-    // 目前返回模拟数据
-    return {
-      success: true,
-      data: {
-        // 模拟返回的数据结构
-      }
-    };
+    try {
+      const response = await fetchStockAnalysis(stock, market);
+      return {
+        success: true,
+        data: response
+      };
+    } catch (error) {
+      console.error('调用外部工作流API失败:', error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : '未知错误'
+      };
+    }
   }
 }

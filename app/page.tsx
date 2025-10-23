@@ -62,154 +62,56 @@ export default function Home() {
     // 添加测试日志
     progressLogManager.addLog("测试连接", "开始测试API连接", "processing")
     
-    // 重试机制配置
-    const maxRetries = 3;
-    const retryDelay = 2000; // 2秒
-    
-    for (let attempt = 1; attempt <= maxRetries; attempt++) {
-      try {
-        progressLogManager.addLog("测试连接", `第 ${attempt} 次尝试连接...`, "processing")
+    try {
+      progressLogManager.addLog("测试连接", "通过内部API测试外部服务连接", "processing")
+      
+      // 通过我们自己的API接口测试连接，而不是直接调用外部API
+      const response = await fetch('/api/stock-analysis', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          stock: "300033", // 测试用的股票代码
+          market: "33"     // 测试用的市场代码
+        })
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        progressLogManager.addLog("测试连接", "API连接测试成功，外部服务正常", "completed")
         
-        // 使用您提供的请求体格式发送测试请求
-        const testRequestBody = {
-          sessionId: "0f38baad-ec05-40bf-a8f9-41098f327d73",
-          traceId: `21222_${Date.now()}`,
-          inputVariableValue: {
-            stock: "300033",
-            market: "33"
-          },
-          mode: "WORK_FLOW",
-          flowId: "21222",
-          releaseState: 0,
-          debugStream: true
-        };
+        toast({
+          title: "连接测试",
+          description: "API连接正常，外部服务可访问",
+        });
+      } else {
+        const errorData = await response.json();
+        progressLogManager.addLog("测试连接", `API连接测试失败: ${response.status} ${response.statusText}`, "error")
         
-        progressLogManager.addLog("测试连接", "准备发送请求到外部API", "processing")
-        
-        // 创建一个超时控制器
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 30000); // 30秒超时
-        
-        try {
-          // 发送测试请求到外部API
-          const response = await fetch('https://b2b-aicubes.myhexin.com/agent-studio/flow/run_by_flux', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer eyJhbGciOiJIUzUxMiJ9.eyJ1c2VyIjoie1wiaWRcIjoxNDUyLFwidXNlcm5hbWVcIjpcInpoYW5ncWlydWlcIn0iLCJqdGkiOiIxIn0.HDbL4YUZeaTfWHPpDeZ4vEEvhi-AAi4wi862vB5DhWgdPw1vZGv0zE8IOv3V3gp-sV4A2TSetXScOqv-F1pt8A',
-              'Connection': 'keep-alive',
-              'Cache-Control': 'no-cache'
-            },
-            body: JSON.stringify(testRequestBody),
-            signal: controller.signal
-          });
-          
-          clearTimeout(timeoutId);
-          
-          if (response.ok) {
-            const responseText = await response.text();
-            progressLogManager.addLog("测试连接", `API连接测试成功，响应大小: ${responseText.length} 字符`, "completed")
-            
-            // 尝试解析响应
-            let jsonText = '';
-            if (responseText.startsWith('data:')) {
-              progressLogManager.addLog("测试连接", "检测到流式响应，开始解析", "processing")
-              const lines = responseText.split('\n');
-              const jsonLines = lines.filter(line => 
-                line.startsWith('data:') && 
-                !line.includes('[DONE]') &&
-                line.trim().length > 5
-              );
-              
-              if (jsonLines.length > 0) {
-                progressLogManager.addLog("测试连接", `找到 ${jsonLines.length} 行有效数据`, "processing")
-                for (let i = 0; i < jsonLines.length; i++) {
-                  try {
-                    const jsonStr = jsonLines[i].replace(/^data:\s*/, '');
-                    const parsedData = JSON.parse(jsonStr);
-                    if (parsedData.data && parsedData.data.response) {
-                      jsonText = jsonStr;
-                      progressLogManager.addLog("测试连接", `成功找到包含response的数据行`, "completed")
-                      break;
-                    }
-                  } catch (e) {
-                    // 继续尝试下一个
-                  }
-                }
-              }
-            } else {
-              jsonText = responseText;
-              progressLogManager.addLog("测试连接", "检测到非流式响应", "processing")
-            }
-            
-            if (jsonText) {
-              try {
-                const data = JSON.parse(jsonText);
-                const responseContent = data.data?.response?.text || '无文本内容';
-                progressLogManager.addLog("测试连接", `成功解析响应数据: ${responseContent.substring(0, 100)}...`, "completed")
-              } catch (e) {
-                progressLogManager.addLog("测试连接", `响应解析失败: ${e instanceof Error ? e.message : '未知错误'}`, "error")
-              }
-            }
-            
-            toast({
-              title: "连接测试",
-              description: "API连接正常",
-            });
-            return; // 成功则退出重试循环
-          } else {
-            progressLogManager.addLog("测试连接", `API连接测试失败: ${response.status} ${response.statusText}`, "error")
-            if (attempt === maxRetries) {
-              toast({
-                title: "连接测试",
-                description: `API连接失败: ${response.status} ${response.statusText}`,
-                variant: "destructive",
-              });
-            }
-          }
-        } catch (fetchError) {
-          clearTimeout(timeoutId);
-          
-          let errorMessage = '未知错误';
-          if (fetchError instanceof Error) {
-            if (fetchError.name === 'AbortError') {
-              errorMessage = '请求超时（30秒）';
-            } else if (fetchError.message.includes('ERR_CONNECTION_CLOSED')) {
-              errorMessage = '连接被服务器关闭，可能是网络问题或服务器拒绝连接';
-            } else if (fetchError.message.includes('ERR_NETWORK')) {
-              errorMessage = '网络错误，请检查网络连接';
-            } else {
-              errorMessage = fetchError.message;
-            }
-          }
-          
-          progressLogManager.addLog("测试连接", `API连接测试异常: ${errorMessage}`, "error")
-          
-          if (attempt === maxRetries) {
-            toast({
-              title: "连接测试",
-              description: `连接测试失败: ${errorMessage}`,
-              variant: "destructive",
-            });
-          }
-        }
-      } catch (error) {
-        progressLogManager.addLog("测试连接", `测试过程异常: ${error instanceof Error ? error.message : '未知错误'}`, "error")
-        
-        if (attempt === maxRetries) {
-          toast({
-            title: "连接测试",
-            description: `测试失败: ${error instanceof Error ? error.message : '未知错误'}`,
-            variant: "destructive",
-          });
+        toast({
+          title: "连接测试",
+          description: `API连接失败: ${errorData.error || response.statusText}`,
+          variant: "destructive",
+        });
+      }
+    } catch (error) {
+      let errorMessage = '未知错误';
+      if (error instanceof Error) {
+        if (error.message.includes('fetch')) {
+          errorMessage = '网络连接失败，请检查网络连接';
+        } else {
+          errorMessage = error.message;
         }
       }
       
-      // 如果不是最后一次尝试，等待后重试
-      if (attempt < maxRetries) {
-        progressLogManager.addLog("测试连接", `等待 ${retryDelay/1000} 秒后重试...`, "processing")
-        await new Promise(resolve => setTimeout(resolve, retryDelay));
-      }
+      progressLogManager.addLog("测试连接", `API连接测试异常: ${errorMessage}`, "error")
+      
+      toast({
+        title: "连接测试",
+        description: `连接测试失败: ${errorMessage}`,
+        variant: "destructive",
+      });
     }
   }
 
