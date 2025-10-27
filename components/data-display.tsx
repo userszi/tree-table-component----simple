@@ -9,12 +9,15 @@ import { Button } from "@/components/ui/button"
 import { TrendingUp, TrendingDown, Minus } from "lucide-react"
 import { TreeNode } from "@/types/tree-table"
 import TreeTable from "./tree-table"
+import MindMap from "./mind-map"
 
 interface DataDisplayProps {
   data: any
 }
 
 export default function DataDisplay({ data }: DataDisplayProps) {
+  const [viewMode, setViewMode] = useState<"mindmap" | "table">("mindmap")
+  
   const handleNodeClick = (node: any) => {
     console.log("Node clicked:", node)
   }
@@ -71,19 +74,51 @@ export default function DataDisplay({ data }: DataDisplayProps) {
           {data.treeData && (
             <Card>
               <CardHeader>
-                <CardTitle>详细分析</CardTitle>
-                <CardDescription>
-                  点击节点可展开/收起子项，点击PDF或图片链接可查看相关资源
-                </CardDescription>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <CardTitle>详细分析</CardTitle>
+                    <CardDescription>
+                      {viewMode === "mindmap" ? "思维导图形式展示分析结果" : "树形表格形式展示分析结果"}，点击节点可展开/收起子项，点击PDF或图片链接可查看相关资源
+                    </CardDescription>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      variant={viewMode === "mindmap" ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setViewMode("mindmap")}
+                    >
+                      思维导图
+                    </Button>
+                    <Button
+                      variant={viewMode === "table" ? "default" : "outline"}
+                      size="sm"
+                      onClick={() => setViewMode("table")}
+                    >
+                      树形表格
+                    </Button>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent className="p-0">
-                <TreeTable 
-                  data={data.treeData}
-                  onNodeClick={handleNodeClick}
-                  onPdfReferenceClick={handlePdfReferenceClick}
-                  onImageClick={handleImageClick}
-                  onAddNote={handleAddNote}
-                />
+                <div className={viewMode === "mindmap" ? "h-[800px]" : ""}>
+                  {viewMode === "mindmap" ? (
+                    <MindMap 
+                      data={data.treeData}
+                      onNodeClick={handleNodeClick}
+                      onPdfReferenceClick={handlePdfReferenceClick}
+                      onImageClick={handleImageClick}
+                      onAddNote={handleAddNote}
+                    />
+                  ) : (
+                    <TreeTable 
+                      data={data.treeData}
+                      onNodeClick={handleNodeClick}
+                      onPdfReferenceClick={handlePdfReferenceClick}
+                      onImageClick={handleImageClick}
+                      onAddNote={handleAddNote}
+                    />
+                  )}
+                </div>
               </CardContent>
             </Card>
           )}

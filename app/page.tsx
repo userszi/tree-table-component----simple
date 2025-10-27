@@ -12,6 +12,8 @@ import EnhancedProgressLogger, { progressLogManager } from "@/components/enhance
 import { StockAnalysisService } from "@/lib/api"
 import { mockTreeDataList } from "@/data/mock-data"
 import type { LogEntry } from "@/lib/progress-log-manager-class"
+import { cacheManager, type CachedAnalysis } from "@/lib/cache-manager"
+import { X } from "lucide-react"
 
 export default function Home() {
   const [stock, setStock] = useState("")
@@ -19,21 +21,31 @@ export default function Home() {
   const [isLoading, setIsLoading] = useState(false)
   const [result, setResult] = useState<any>(null)
   const [logs, setLogs] = useState<LogEntry[]>([])
+  const [cachedAnalyses, setCachedAnalyses] = useState<CachedAnalysis[]>([])
+  const [activeAnalysisId, setActiveAnalysisId] = useState<string | null>(null)
 
-  // 初始化时加载mock数据
+  // 初始化时加载缓存数据
   useEffect(() => {
-    // 使用mock数据中的第一个数据项
-    if (mockTreeDataList && mockTreeDataList.length > 0) {
-      const mockData = mockTreeDataList[0];
-      // 将mock数据转换为API响应格式
-      const formattedMockData = {
-        summary: mockData.tree.description,
-        sentiment: "积极",
-        treeData: mockData.tree,
-        opportunities: ["数据中心高速光模块需求增长", "AI集群建设加速", "海外市场拓展成功"],
-        risks: ["技术迭代风险", "国际贸易摩擦", "原材料价格波动"]
-      };
-      setResult(formattedMockData);
+    const cached = cacheManager.getCachedAnalyses()
+    setCachedAnalyses(cached)
+    
+    // 如果有缓存数据，默认显示第一个
+    if (cached.length > 0) {
+      setActiveAnalysisId(cached[0].id)
+      setResult(cached[0].data)
+    } else {
+      // 如果没有缓存，使用mock数据
+      if (mockTreeDataList && mockTreeDataList.length > 0) {
+        const mockData = mockTreeDataList[0];
+        const formattedMockData = {
+          summary: mockData.tree.description,
+          sentiment: "积极",
+          treeData: mockData.tree,
+          opportunities: ["数据中心高速光模块需求增长", "AI集群建设加速", "海外市场拓展成功"],
+          risks: ["技术迭代风险", "国际贸易摩擦", "原材料价格波动"]
+        };
+        setResult(formattedMockData);
+      }
     }
   }, []);
 
@@ -52,6 +64,38 @@ export default function Home() {
     toast({
       title: "请求已取消",
       description: "股票分析请求已取消",
+    });
+  }
+
+  // 切换分析结果
+  const handleSwitchAnalysis = (analysisId: string) => {
+    const analysis = cachedAnalyses.find(item => item.id === analysisId)
+    if (analysis) {
+      setActiveAnalysisId(analysisId)
+      setResult(analysis.data)
+    }
+  }
+
+  // 删除分析结果
+  const handleDeleteAnalysis = (analysisId: string) => {
+    cacheManager.deleteAnalysis(analysisId)
+    const updatedCached = cacheManager.getCachedAnalyses()
+    setCachedAnalyses(updatedCached)
+    
+    // 如果删除的是当前激活的分析，切换到其他分析
+    if (activeAnalysisId === analysisId) {
+      if (updatedCached.length > 0) {
+        setActiveAnalysisId(updatedCached[0].id)
+        setResult(updatedCached[0].data)
+      } else {
+        setActiveAnalysisId(null)
+        setResult(null)
+      }
+    }
+    
+    toast({
+      title: "删除成功",
+      description: "分析结果已从缓存中删除",
     });
   }
 
@@ -140,9 +184,27 @@ export default function Home() {
       const data = await StockAnalysisService.analyzeStock({ stock, market });
       setResult(data);
       
+      // 保存到缓存
+      const analysisId = cacheManager.generateId()
+      const cachedAnalysis: CachedAnalysis = {
+        id: analysisId,
+        stock,
+        market,
+        timestamp: Date.now(),
+        data,
+        title: `${stock} (${market})`
+      }
+      
+      cacheManager.saveAnalysis(cachedAnalysis)
+      
+      // 更新缓存列表
+      const updatedCached = cacheManager.getCachedAnalyses()
+      setCachedAnalyses(updatedCached)
+      setActiveAnalysisId(analysisId)
+      
       toast({
         title: "分析完成",
-        description: "成功获取股票分析数据",
+        description: "成功获取股票分析数据并已保存到缓存",
       });
     } catch (error) {
       console.error('Error:', error);
@@ -157,7 +219,7 @@ export default function Home() {
   }
 
   return (
-    <div className="container mx-auto p-4 max-w-4xl">
+    <div className="container mx-auto p-4 max-w-7xl">
       <Card className="mb-8">
         <CardHeader>
           <CardTitle>股票分析工具</CardTitle>
@@ -222,14 +284,62 @@ export default function Home() {
       {/* 增强版进度日志组件 - 支持时间线视图 */}
       <EnhancedProgressLogger logs={logs} isActive={isLoading} />
 
+      {/* 缓存的分析结果Tab列表 */}
+      {cachedAnalyses.length > 0 && (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle>分析历史</CardTitle>
+            <CardDescription>
+              已缓存的分析结果，点击切换查看，点击关闭按钮删除
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {cachedAnalyses.map((analysis) => (
+                <div
+                  key={analysis.id}
+                  className={`flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer transition-colors ${
+                    activeAnalysisId === analysis.id
+                      ? 'bg-blue-50 border-blue-200 text-blue-700'
+                      : 'bg-gray-50 border-gray-200 hover:bg-gray-100'
+                  }`}
+                  onClick={() => handleSwitchAnalysis(analysis.id)}
+                >
+                  <span className="text-sm font-medium">{analysis.title}</span>
+                  <span className="text-xs text-gray-500">
+                    {new Date(analysis.timestamp).toLocaleDateString()}
+                  </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 w-6 p-0 hover:bg-red-100 hover:text-red-600"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      handleDeleteAnalysis(analysis.id)
+                    }}
+                  >
+                    <X className="h-3 w-3" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {result && (
         <Card>
           <CardHeader>
             <CardTitle>分析结果</CardTitle>
             <CardDescription>
-              {stock && market ? 
-                `${stock} (${market}) 的分析结果` : 
-                "示例数据展示（新易盛-300502）"
+              {activeAnalysisId ? 
+                (() => {
+                  const activeAnalysis = cachedAnalyses.find(item => item.id === activeAnalysisId)
+                  return activeAnalysis ? `${activeAnalysis.title} 的分析结果` : "当前分析结果"
+                })() :
+                (stock && market ? 
+                  `${stock} (${market}) 的分析结果` : 
+                  "示例数据展示（新易盛-300502）")
               }
             </CardDescription>
           </CardHeader>
